@@ -1,0 +1,14 @@
+{
+  "domain": "freezer_map",
+  "name": "Freezer Map",
+  "codeowners": ["@AykoG"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/AykoG/freezer-map",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/AykoG/freezer-map/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

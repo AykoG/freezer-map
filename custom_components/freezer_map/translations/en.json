@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Freezer Map",
+        "description": "Add the freezer inventory? The card then becomes available on your dashboards. Names and capacities are set in the card itself."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Freezer Map is already set up."
+    }
+  }
+}

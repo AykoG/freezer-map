@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Freezer Map",
+        "description": "De diepvriesinventaris toevoegen? Daarna kun je de kaart op je dashboards plaatsen. Namen en capaciteit stel je in de kaart zelf in."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Freezer Map is al ingesteld."
+    }
+  }
+}
