@@ -7,7 +7,17 @@ const SIZES = [
 ];
 const SIZE = Object.fromEntries(SIZES.map((size) => [size.id, size]));
 const WARN_DAYS = 7;
-const MAX_QUANTITY = 999;
+
+/* Keep in step with UNITS in const.py. "start" is what a new item begins with. */
+const UNITS = [
+  { id: "portion", label: "Porties", suffix: "", step: 1, start: 1, max: 999, decimals: 0 },
+  { id: "piece", label: "Stuks", suffix: "st.", step: 1, start: 1, max: 999, decimals: 0 },
+  { id: "g", label: "g", suffix: "g", step: 100, start: 500, max: 99999, decimals: 0, measured: true },
+  { id: "kg", label: "kg", suffix: "kg", step: 0.5, start: 1, max: 999, decimals: 3, measured: true },
+  { id: "ml", label: "ml", suffix: "ml", step: 100, start: 500, max: 99999, decimals: 0, measured: true },
+  { id: "l", label: "l", suffix: "l", step: 0.5, start: 1, max: 999, decimals: 3, measured: true },
+];
+const UNIT = Object.fromEntries(UNITS.map((unit) => [unit.id, unit]));
 
 /* ---------- helpers ---------- */
 
@@ -35,14 +45,21 @@ const isoDate = (date) =>
     String(date.getDate()).padStart(2, "0"),
   ].join("-");
 
-function addMonths(months) {
-  const now = new Date();
-  const day = now.getDate();
-  const date = new Date(now.getFullYear(), now.getMonth() + months, 1);
-  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-  date.setDate(Math.min(day, last));
-  return isoDate(date);
+const formatNumber = (value) => String(value).replace(".", ",");
+
+const formatQuantity = (value, unit) => `${formatNumber(value)} ${UNIT[unit].suffix}`.trim();
+
+/** Parse "1,5" or "1.5"; null when it does not suit the unit. */
+function parseQuantity(text, unit) {
+  const clean = String(text).trim().replace(",", ".");
+  if (!/^\d+(\.\d+)?$/.test(clean)) return null;
+  const value = Number(clean);
+  const { max, decimals } = UNIT[unit];
+  return value > 0 && value <= max && Number(value.toFixed(decimals)) === value ? value : null;
 }
+
+const quantityError = (unit) =>
+  UNIT[unit].decimals ? `Vul een aantal in tot ${UNIT[unit].max}, bijvoorbeeld 1,5.` : `Vul een geheel getal in van 1 tot ${UNIT[unit].max}.`;
 
 /** Red from WARN_DAYS before the expiry date onwards. */
 function isUrgent(expiry) {
@@ -187,7 +204,7 @@ li:last-child { border-bottom: 0; }
 .item span { display: block; overflow-wrap: anywhere; }
 .urgent { color: var(--red); font-weight: 600; }
 .count { display: flex; align-items: center; }
-.count output { min-width: 2.2ch; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
+.count output { min-width: 2.2ch; padding: 0 5px; white-space: nowrap; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
 .round { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: none; }
 .round:hover { background: var(--soft); }
 .empty { padding: 28px 8px; text-align: center; color: var(--muted); }
@@ -212,10 +229,11 @@ legend, label > span { display: block; padding: 0; margin-bottom: 6px; font-size
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { min-height: 40px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 20px; background: none; }
 .chips [aria-pressed=true] { background: var(--ice); border-color: var(--ice); color: var(--text-primary-color, #fff); }
-.dates { margin-top: 6px; }
 .row { display: flex; gap: 8px; align-items: center; }
 .row > input { flex: 1; min-width: 0; }
-.qty input { flex: 0 0 84px; text-align: center; }
+.qty input { flex: 0 0 96px; text-align: center; }
+.units { margin-top: 8px; }
+.units button { flex: 1 1 auto; padding: 4px 6px; }
 .note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--soft); font-size: .9rem; }
 .error { margin: 0; color: var(--red); }
 .error:empty { display: none; }
@@ -241,7 +259,14 @@ class FreezerMapCard extends HTMLElement {
     this._toast = h("div", { class: "toast", role: "status", hidden: true });
     this._dialog = h("dialog", {
       onclick: (ev) => ev.target === this._dialog && this._dialog.close(),
-      onclose: () => this._dialog.replaceChildren(),
+      onclose: () => {
+        // This event arrives late: the next dialog may be open already.
+        if (this._dialog.open) return;
+        this._dialog.replaceChildren();
+        const closed = this._onDialogClosed;
+        this._onDialogClosed = null;
+        closed?.();
+      },
     });
     this.shadowRoot.append(
       h("style", {}, STYLES),
@@ -327,6 +352,7 @@ class FreezerMapCard extends HTMLElement {
   _message(err) {
     if (err?.code === "not_found") return "Dit item bestaat niet meer.";
     if (err?.code === "limit_reached") return "Het maximum is bereikt.";
+    if (err?.code === "invalid_quantity") return "Controleer het aantal.";
     if (err?.code === "invalid_format") return "Controleer de ingevulde gegevens.";
     return "Dat is niet gelukt. Controleer de verbinding en probeer opnieuw.";
   }
@@ -409,7 +435,7 @@ class FreezerMapCard extends HTMLElement {
       "div",
       { class: "level", "aria-hidden": "true" },
       this._itemsIn(comp.id).map((item) =>
-        h("i", { style: `flex: ${item.quantity * SIZE[item.size].points} 1 0` })
+        h("i", { style: `flex: ${item.points} 1 0` })
       ),
       free > 0 && h("i", { class: "free", style: `flex: ${free} 1 0` })
     );
@@ -486,7 +512,7 @@ class FreezerMapCard extends HTMLElement {
           item.expiry
             ? h("time", { class: isUrgent(item.expiry) ? "urgent" : "" }, formatDate(item.expiry))
             : "Geen datum",
-          ` · ${SIZE[item.size].label}`,
+          !UNIT[item.unit].measured && ` · ${SIZE[item.size].label}`,
           showCompartment && ` · ${comp?.name}`
         )
       ),
@@ -495,17 +521,17 @@ class FreezerMapCard extends HTMLElement {
         { class: "count" },
         h(
           "button",
-          { class: "round", "data-key": `minus-${item.id}`, "aria-label": `Eén ${item.title} minder`, onclick: () => this._adjust(item, -1) },
+          { class: "round", "data-key": `minus-${item.id}`, "aria-label": `Minder ${item.title}`, onclick: () => this._adjust(item, -1) },
           icon("minus")
         ),
-        h("output", {}, String(item.quantity)),
+        h("output", {}, formatQuantity(item.quantity, item.unit)),
         h(
           "button",
           {
             class: "round",
             "data-key": `plus-${item.id}`,
-            "aria-label": `Eén ${item.title} meer`,
-            disabled: item.quantity >= MAX_QUANTITY,
+            "aria-label": `Meer ${item.title}`,
+            disabled: item.quantity + UNIT[item.unit].step > UNIT[item.unit].max,
             onclick: () => this._adjust(item, 1),
           },
           icon("plus")
@@ -581,17 +607,39 @@ class FreezerMapCard extends HTMLElement {
     const barcode = await this._getBarcode("Uithalen");
     if (!barcode) return;
     await this._try(async () => {
-      const { item, removed } = await this._call("take_out", { barcode });
-      if (!item) {
-        this._showToast("Dit product zit niet in de diepvries.");
-      } else if (removed) {
-        this._showToast(`Laatste ${item.title} uitgehaald.`, () => this._call("item/restore", { item_id: item.id }));
-      } else {
-        this._showToast(`${item.title} uitgehaald, nog ${item.quantity} over.`, () =>
-          this._call("item/adjust", { item_id: item.id, delta: 1 })
-        );
-      }
+      const result = await this._call("take_out", { barcode });
+      if (!result.item) this._showToast("Dit product zit niet in de diepvries.");
+      else if (result.ask_amount) this._askAmount(result.item);
+      else this._showTaken(result, 1);
     });
+  }
+
+  _showTaken({ item, removed }, amount) {
+    if (removed) {
+      this._showToast(`Laatste ${item.title} uitgehaald.`, () => this._call("item/restore", { item_id: item.id }));
+    } else {
+      this._showToast(`${item.title} uitgehaald, nog ${formatQuantity(item.quantity, item.unit)} over.`, () =>
+        this._call("item/adjust", { item_id: item.id, amount })
+      );
+    }
+  }
+
+  /** Ask how much was taken of something kept by weight or volume. */
+  _askAmount(item) {
+    const input = h("input", { inputmode: "decimal", autocomplete: "off", value: formatNumber(item.quantity) });
+    this._openDialog(
+      "Uithalen",
+      async () => {
+        const amount = parseQuantity(input.value, item.unit);
+        if (amount === null) return quantityError(item.unit);
+        this._showTaken(await this._call("item/adjust", { item_id: item.id, amount: -amount }), amount);
+        return null;
+      },
+      h("p", { class: "note" }, `${item.title}: ${formatQuantity(item.quantity, item.unit)} in de diepvries.`),
+      h("label", {}, h("span", {}, `Hoeveel ${UNIT[item.unit].label} haal je eruit?`), input),
+      h("button", { type: "submit", class: "btn main" }, "Uithalen")
+    );
+    input.select();
   }
 
   /* ----- dialogs ----- */
@@ -629,6 +677,7 @@ class FreezerMapCard extends HTMLElement {
       error,
       content.at(-1)
     );
+    this._onDialogClosed = null;
     this._dialog.setAttribute("aria-labelledby", "dialog-title");
     this._dialog.replaceChildren(form);
     if (!this._dialog.open) this._dialog.showModal();
@@ -650,7 +699,7 @@ class FreezerMapCard extends HTMLElement {
         h("button", { type: "submit", class: "btn main" }, "Verder")
       );
       input.focus();
-      this._dialog.addEventListener("close", () => resolve(result), { once: true });
+      this._onDialogClosed = () => resolve(result);
     });
   }
 
@@ -681,6 +730,9 @@ class FreezerMapCard extends HTMLElement {
     let compartment = item?.compartment ?? inView ?? this._lastCompartment ?? this._data.compartments[0].id;
     let size = item?.size ?? product?.size ?? "medium";
     let sizeTouched = Boolean(item || product?.size);
+    let unit = item?.unit ?? product?.unit ?? "portion";
+    let unitTouched = Boolean(item || product?.unit);
+    let quantityTouched = Boolean(item);
 
     const sizes = this._choice("seg", SIZES, size, (id) => {
       size = id;
@@ -696,16 +748,35 @@ class FreezerMapCard extends HTMLElement {
       oninput: () => {
         const known = this._data.recent.find((r) => r.title.toLowerCase() === title.value.trim().toLowerCase());
         if (known && !sizeTouched) sizes.select(known.size);
+        if (known?.unit && !unitTouched) units.select(known.unit);
       },
     });
     const quantity = h("input", {
-      type: "number", inputmode: "numeric", min: 1, max: MAX_QUANTITY, "aria-label": "Aantal", value: item?.quantity ?? 1,
+      inputmode: "decimal",
+      autocomplete: "off",
+      maxlength: 8,
+      "aria-label": "Aantal",
+      value: formatNumber(item?.quantity ?? UNIT[unit].start),
+      oninput: () => {
+        quantityTouched = true;
+      },
     });
-    const step = (delta) => () => {
-      const next = (Number.parseInt(quantity.value, 10) || 0) + delta;
-      quantity.value = Math.min(MAX_QUANTITY, Math.max(1, next));
+    const step = (direction) => () => {
+      const { step: size, max, decimals } = UNIT[unit];
+      const next = Number(((parseQuantity(quantity.value, unit) ?? 0) + direction * size).toFixed(decimals));
+      if (next > 0 && next <= max) quantity.value = formatNumber(next);
+      quantityTouched = true;
     };
-    const expiry = h("input", { type: "date", "aria-label": "Houdbaar tot", value: item?.expiry ?? "" });
+    const sizeField = h("fieldset", { hidden: UNIT[unit].measured }, h("legend", {}, "Grootte per portie of stuk"), sizes);
+    const units = this._choice("seg units", UNITS, unit, (id) => {
+      unit = id;
+      if (!quantityTouched) quantity.value = formatNumber(UNIT[id].start);
+      sizeField.hidden = Boolean(UNIT[id].measured);
+    });
+    units.addEventListener("pointerdown", () => {
+      unitTouched = true;
+    });
+    const expiry = h("input", { type: "date", value: item?.expiry ?? "" });
     const barcode = h("input", {
       inputmode: "numeric", autocomplete: "off", maxlength: 20, value: item?.barcode ?? product?.barcode ?? "",
     });
@@ -717,16 +788,16 @@ class FreezerMapCard extends HTMLElement {
     };
 
     const submit = async () => {
-      const count = Number(quantity.value);
+      const count = parseQuantity(quantity.value, unit);
       if (!title.value.trim()) return "Vul een titel in.";
-      if (!Number.isInteger(count) || count < 1 || count > MAX_QUANTITY) return `Kies een aantal van 1 tot ${MAX_QUANTITY}.`;
+      if (count === null) return quantityError(unit);
       if (expiry.validity.badInput) return "Vul een volledige datum in.";
       const code = barcode.value.trim() ? parseBarcode(barcode.value) : null;
       if (barcode.value.trim() && !code) return "Dit is geen geldige barcode. Controleer de cijfers.";
-      const fields = { title: title.value, compartment, size, expiry: expiry.value || null, barcode: code };
+      const fields = { title: title.value, compartment, size, unit, expiry: expiry.value || null, barcode: code };
       if (item) {
         // Leave the quantity alone unless it was edited: someone may have changed it.
-        if (count !== item.quantity) fields.quantity = count;
+        if (count !== item.quantity || unit !== item.unit) fields.quantity = count;
         await this._call("item/update", { item_id: item.id, ...fields });
       } else {
         await this._call("item/add", { ...fields, quantity: count });
@@ -762,26 +833,14 @@ class FreezerMapCard extends HTMLElement {
         h(
           "div",
           { class: "row qty" },
-          h("button", { type: "button", class: "round", "aria-label": "Eén minder", onclick: step(-1) }, icon("minus")),
+          h("button", { type: "button", class: "round", "aria-label": "Minder", onclick: step(-1) }, icon("minus")),
           quantity,
-          h("button", { type: "button", class: "round", "aria-label": "Eén meer", onclick: step(1) }, icon("plus"))
-        )
+          h("button", { type: "button", class: "round", "aria-label": "Meer", onclick: step(1) }, icon("plus"))
+        ),
+        units
       ),
-      h("fieldset", {}, h("legend", {}, "Grootte per portie"), sizes),
-      h(
-        "fieldset",
-        {},
-        h("legend", {}, "Houdbaar tot (optioneel)"),
-        expiry,
-        h(
-          "div",
-          { class: "chips dates" },
-          [1, 3, 6, 12].map((months) =>
-            h("button", { type: "button", onclick: () => { expiry.value = addMonths(months); } }, `+${months} mnd`)
-          ),
-          h("button", { type: "button", onclick: () => { expiry.value = ""; } }, "Geen")
-        )
-      ),
+      sizeField,
+      h("label", {}, h("span", {}, "Houdbaar tot (optioneel)"), expiry),
       h("label", {}, h("span", {}, "Barcode (optioneel)"), barcode),
       h(
         "div",
@@ -831,7 +890,7 @@ class FreezerMapCard extends HTMLElement {
         }
         return null;
       },
-      h("p", { class: "note" }, "Capaciteit is het aantal kleine porties dat in het vak past. Medium telt voor 2, groot voor 4."),
+      h("p", { class: "note" }, "Capaciteit is het aantal kleine porties dat in het vak past. Medium telt voor 2, groot voor 4. Per gewicht of volume telt elke 250 g of 250 ml voor 1."),
       rows.map(({ name, capacity }) => h("div", { class: "cap" }, name, capacity)),
       h("button", { type: "submit", class: "btn main" }, "Bewaren")
     );

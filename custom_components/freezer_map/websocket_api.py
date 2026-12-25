@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date
 from functools import wraps
+import math
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -17,12 +18,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .barcode import normalize
 from .const import (
+    DEFAULT_UNIT,
     DOMAIN,
     MAX_CAPACITY,
-    MAX_QUANTITY,
     MAX_TITLE,
     SIGNAL_UPDATED,
     SIZE_POINTS,
+    UNITS,
 )
 from .store import InventoryError
 
@@ -33,6 +35,14 @@ if TYPE_CHECKING:
 def _whole_number(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise vol.Invalid("expected a whole number")
+    return value
+
+
+def _number(value: Any) -> int | float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise vol.Invalid("expected a number")
+    if not math.isfinite(value):
+        raise vol.Invalid("expected a finite number")
     return value
 
 
@@ -62,10 +72,23 @@ def _barcode(value: Any) -> str:
 
 ID = vol.All(str, vol.Length(min=1, max=64))
 TITLE = vol.All(_title, vol.Length(min=1, max=MAX_TITLE))
-QUANTITY = vol.All(_whole_number, vol.Range(min=1, max=MAX_QUANTITY))
+# Rough bounds; the inventory checks what the unit allows.
+QUANTITY = vol.All(_number, vol.Range(min=0, min_included=False, max=99999))
+AMOUNT = vol.All(_number, vol.Range(min=-99999, max=99999))
+UNIT = vol.In(list(UNITS))
 SIZE = vol.In(list(SIZE_POINTS))
 EXPIRY = vol.Any(None, _expiry)
 BARCODE = vol.Any(None, _barcode)
+
+ITEM_FIELDS = (
+    "title",
+    "compartment",
+    "quantity",
+    "size",
+    "unit",
+    "expiry",
+    "barcode",
+)
 
 
 @callback
@@ -147,6 +170,7 @@ def ws_subscribe(
         vol.Required("compartment"): ID,
         vol.Required("quantity"): QUANTITY,
         vol.Required("size"): SIZE,
+        vol.Optional("unit", default=DEFAULT_UNIT): UNIT,
         vol.Optional("expiry", default=None): EXPIRY,
         vol.Optional("barcode", default=None): BARCODE,
     }
@@ -155,11 +179,7 @@ def ws_subscribe(
 @_replies
 def ws_add(inventory: Any, msg: dict[str, Any]) -> Any:
     """Add an item."""
-    return inventory.add(
-        _fields(
-            msg, "title", "compartment", "quantity", "size", "expiry", "barcode"
-        )
-    )
+    return inventory.add(_fields(msg, *ITEM_FIELDS))
 
 
 @websocket_api.websocket_command(
@@ -170,6 +190,7 @@ def ws_add(inventory: Any, msg: dict[str, Any]) -> Any:
         vol.Optional("compartment"): ID,
         vol.Optional("quantity"): QUANTITY,
         vol.Optional("size"): SIZE,
+        vol.Optional("unit"): UNIT,
         vol.Optional("expiry"): EXPIRY,
         vol.Optional("barcode"): BARCODE,
     }
@@ -178,26 +199,26 @@ def ws_add(inventory: Any, msg: dict[str, Any]) -> Any:
 @_replies
 def ws_update(inventory: Any, msg: dict[str, Any]) -> Any:
     """Edit an item."""
-    return inventory.update(
-        msg["item_id"],
-        _fields(
-            msg, "title", "compartment", "quantity", "size", "expiry", "barcode"
-        ),
-    )
+    return inventory.update(msg["item_id"], _fields(msg, *ITEM_FIELDS))
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "freezer_map/item/adjust",
         vol.Required("item_id"): ID,
-        vol.Required("delta"): vol.All(_whole_number, vol.In([-1, 1])),
+        vol.Exclusive("delta", "change"): vol.All(_whole_number, vol.In([-1, 1])),
+        vol.Exclusive("amount", "change"): AMOUNT,
     }
 )
 @callback
 @_replies
 def ws_adjust(inventory: Any, msg: dict[str, Any]) -> Any:
-    """Add or take one portion."""
-    return inventory.adjust(msg["item_id"], msg["delta"])
+    """Change by one step (delta) or by an amount in the item's unit."""
+    if "amount" in msg:
+        return inventory.adjust(msg["item_id"], msg["amount"])
+    if "delta" in msg:
+        return inventory.step(msg["item_id"], msg["delta"])
+    raise InventoryError("invalid_quantity", "delta or amount is required")
 
 
 @websocket_api.websocket_command(

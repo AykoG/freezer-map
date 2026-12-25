@@ -144,4 +144,5 @@ def _result(product: dict[str, Any]) -> dict[str, Any]:
         "source": product["source"],
         "title": product["title"],
         "size": product["size"],
+        "unit": product.get("unit"),
     }

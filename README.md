@@ -22,11 +22,12 @@ Getest met Home Assistant 2026.12.3 en 2026.10.4.
 
 - **Insteken:** scan, kijk de gegevens na, kies een vak en bewaar.
 - **Uithalen:** scan, en er gaat meteen één portie af van het item met de vroegste datum.
-- **-1 / +1:** bij 0 verdwijnt het item. Je kunt dat 8 seconden lang ongedaan maken.
+- **Aantal:** kies per item porties, stuks, g, kg, ml of l. Haal je iets op gewicht of volume uit via een scan, dan vraagt de kaart hoeveel.
+- **-1 / +1:** wijzigt met 1 portie of stuk, 100 g of ml, of 0,5 kg of l. Bij 0 verdwijnt het item. Je kunt dat 8 seconden lang ongedaan maken.
 - **Datum:** wordt rood vanaf 7 dagen voor de houdbaarheidsdatum, in een vak en in de inventaris.
 - **Vakken instellen:** beheerders wijzigen namen en capaciteit via het tandwiel.
 
-Bezetting = som van aantal × grootte (klein 1, medium 2, groot 4) ÷ capaciteit van het vak.
+Bezetting = som van aantal × grootte (klein 1, medium 2, groot 4) ÷ capaciteit van het vak. Bij gewicht of volume telt elke 250 g of 250 ml als 1, en speelt de grootte geen rol.
 
 ## Barcodes
 

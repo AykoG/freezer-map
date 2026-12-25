@@ -4,6 +4,7 @@ import aiohttp
 import pytest
 
 from custom_components.freezer_map.const import DOMAIN, MISS_TTL, STORAGE_KEY
+from custom_components.freezer_map.store import Inventory
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.config_entries import SOURCE_USER
 
@@ -89,7 +90,6 @@ async def test_update(call):
         {"title": "   "},
         {"title": "x" * 121},
         {"quantity": 0},
-        {"quantity": 1.5},
         {"quantity": True},
         {"size": "huge"},
         {"expiry": "2027-02-30"},
@@ -109,7 +109,9 @@ async def test_subscription_survives_reload(hass, entry, hass_ws_client):
     await client.send_json_auto_id({"type": "freezer_map/subscribe"})
     assert (await client.receive_json())["success"]
     assert (await client.receive_json())["event"]["items"] == []
-    entry.runtime_data.inventory.add({**ITEM, "expiry": None, "barcode": None})
+    entry.runtime_data.inventory.add(
+        {**ITEM, "unit": "portion", "expiry": None, "barcode": None}
+    )
     assert len((await client.receive_json())["event"]["items"]) == 1
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
@@ -183,3 +185,73 @@ async def test_store_code_never_leaves_the_house(call, aioclient_mock):
     reply = await call("lookup", barcode="2123456001235")
     assert reply["result"]["status"] == "store_code"
     assert aioclient_mock.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("quantity", "unit", "used"), [(500, "g", 2), (1.5, "kg", 6), (250, "ml", 1), (0.5, "l", 2)]
+)
+async def test_occupancy_by_weight_ignores_size(hass, entry, call, quantity, unit, used):
+    await call("item/add", **{**ITEM, "quantity": quantity, "size": "large"}, unit=unit)
+    assert (await snapshot(hass, entry))["compartments"][0]["used"] == used
+
+
+@pytest.mark.parametrize(
+    ("quantity", "unit", "left"),
+    [(3, "piece", 2), (500, "g", 400), (1.2, "kg", 0.7), (100, "ml", None), (0.3, "l", None)],
+)
+async def test_step_depends_on_unit(call, quantity, unit, left):
+    item = (await call("item/add", **{**ITEM, "quantity": quantity}, unit=unit))["result"]
+    result = (await call("item/adjust", item_id=item["id"], delta=-1))["result"]
+    assert result["removed"] is (left is None)
+    assert result["item"]["quantity"] == (quantity if left is None else left)
+
+
+@pytest.mark.parametrize(
+    ("quantity", "unit", "code"),
+    [
+        (1.5, "portion", "invalid_quantity"),
+        (0.5, "g", "invalid_quantity"),
+        (0.0001, "kg", "invalid_quantity"),
+        (1000, "portion", "limit_reached"),
+        (1, "cup", "invalid_format"),
+    ],
+)
+async def test_quantity_has_to_suit_unit(call, quantity, unit, code):
+    reply = await call("item/add", **{**ITEM, "quantity": quantity}, unit=unit)
+    assert reply["error"]["code"] == code
+
+
+async def test_changing_unit_checks_quantity(call):
+    item = (await call("item/add", **{**ITEM, "quantity": 1.5}, unit="kg"))["result"]
+    reply = await call("item/update", item_id=item["id"], unit="portion")
+    assert reply["error"]["code"] == "invalid_quantity"
+    reply = await call("item/update", item_id=item["id"], unit="g", quantity=1500)
+    assert (reply["result"]["unit"], reply["result"]["quantity"]) == ("g", 1500)
+
+
+async def test_take_out_by_weight_asks_the_amount(call):
+    await call("item/add", **{**ITEM, "quantity": 400}, unit="g", barcode=EAN)
+    result = (await call("take_out", barcode=EAN))["result"]
+    assert result["ask_amount"] is True
+    assert result["item"]["quantity"] == 400
+    item_id = result["item"]["id"]
+    result = (await call("item/adjust", item_id=item_id, amount=-150))["result"]
+    assert result["item"]["quantity"] == 250
+    result = (await call("item/adjust", item_id=item_id, amount=-250))["result"]
+    assert result["removed"] is True
+    assert (await call("lookup", barcode=EAN))["result"]["unit"] == "g"
+
+
+async def test_items_from_before_units_become_portions(hass, hass_storage):
+    old = {**ITEM, "id": "a", "expiry": None, "barcode": None, "created": 1, "updated": 1}
+    hass_storage[STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORAGE_KEY,
+        "data": {"items": {"a": old}},
+    }
+    inventory = Inventory(hass)
+    await inventory.async_load()
+    state = inventory.snapshot()
+    assert state["items"][0]["unit"] == "portion"
+    assert state["compartments"][0]["used"] == 4
