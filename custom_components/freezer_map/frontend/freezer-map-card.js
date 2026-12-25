@@ -61,12 +61,19 @@ function parseQuantity(text, unit) {
 const quantityError = (unit) =>
   UNIT[unit].decimals ? `Vul een aantal in tot ${UNIT[unit].max}, bijvoorbeeld 1,5.` : `Vul een geheel getal in van 1 tot ${UNIT[unit].max}.`;
 
+/** Whole days from today until the expiry date; negative once it has passed. */
+function daysLeft(expiry) {
+  const now = new Date();
+  return Math.round((Date.parse(expiry) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+}
+
 /** Red from WARN_DAYS before the expiry date onwards. */
-function isUrgent(expiry) {
-  if (!expiry) return false;
-  const limit = new Date();
-  limit.setDate(limit.getDate() + WARN_DAYS);
-  return expiry <= isoDate(limit);
+const isUrgent = (expiry) => Boolean(expiry) && daysLeft(expiry) <= WARN_DAYS;
+
+function describeDays(days) {
+  if (days === 0) return "vandaag";
+  const count = Math.abs(days) === 1 ? "1 dag" : `${Math.abs(days)} dagen`;
+  return days < 0 ? `${count} over datum` : `nog ${count}`;
 }
 
 function formatDate(expiry) {
@@ -164,61 +171,95 @@ const STYLES = `
 :host { display: block; --ice: var(--freezer-map-color, var(--primary-color, #0288a8));
   --line: var(--divider-color, #d9dee2); --muted: var(--secondary-text-color, #5f6b73);
   --red: var(--error-color, #c62828); --bg: var(--card-background-color, #fff);
-  --soft: color-mix(in srgb, var(--ice) 10%, var(--bg)); }
+  --soft: color-mix(in srgb, var(--ice) 10%, var(--bg));
+  --hover: color-mix(in srgb, var(--ice) 18%, var(--bg));
+  /* Darker than the theme colour, so that the text on it stays readable. */
+  --fill: color-mix(in srgb, var(--ice) 78%, #000); }
 * { box-sizing: border-box; }
 ha-card { display: block; padding: 16px; color: var(--primary-text-color, #1b2327); }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button:active:not(:disabled) { filter: brightness(.93); }
 button:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; }
 header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 h2 { flex: 1; min-width: 0; margin: 0; font-size: 1.25rem; font-weight: 500; overflow-wrap: anywhere; }
 .icon { width: 44px; height: 44px; flex: none; display: grid; place-items: center; padding: 0;
   border: 0; border-radius: 50%; background: none; }
+header .icon:first-child { margin-left: -12px; }
+header .icon:last-child { margin-right: -10px; }
 .icon:hover { background: var(--soft); }
 .tabs, .seg { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--soft); }
 .tabs { margin-bottom: 16px; }
 .tabs button, .seg button { flex: 1; min-width: 0; min-height: 40px; padding: 4px 8px; border: 0; border-radius: 9px; background: none; }
-.tabs [aria-pressed=true], .seg [aria-pressed=true] { background: var(--ice); color: var(--text-primary-color, #fff); }
+.tabs [aria-pressed=true], .seg [aria-pressed=true] { background: var(--fill); color: var(--text-primary-color, #fff); }
 
-.map { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; }
-.unit { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 2px solid var(--line); border-radius: 14px; }
-.unit .rest { flex: 1; display: grid; place-items: center; color: var(--muted); font-size: .85rem;
-  border-top: 2px solid var(--line); margin: 0 -8px -8px; }
-.drawer { display: flex; flex-direction: column; gap: 8px; width: 100%; min-height: 84px; padding: 8px; text-align: left;
-  border: 0; border-radius: 8px; background: var(--soft); }
-.drawer:hover { background: color-mix(in srgb, var(--ice) 17%, var(--bg)); }
-.drawer strong { font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; hyphens: auto; }
-.level { display: flex; gap: 2px; height: 14px; margin-top: auto; border-radius: 4px; overflow: hidden;
-  background: color-mix(in srgb, var(--ice) 18%, var(--bg)); }
+.map { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.unit { display: flex; flex-direction: column; min-width: 0; }
+.unit h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: .9rem; font-weight: 500; color: var(--muted); }
+.unit h3 ha-icon { --mdc-icon-size: 18px; }
+.cabinet { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 2px solid var(--line); border-radius: 14px; }
+.drawer { flex: 1; display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 104px; padding: 10px 8px; text-align: left;
+  border: 0; border-radius: 9px; background: var(--soft); }
+.drawer:hover { background: var(--hover); }
+.fridge .drawer { flex: none; }
+.name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; width: 100%; }
+.name strong { min-width: 0; font-size: .95rem; font-weight: 500; overflow-wrap: anywhere; hyphens: auto; }
+.contents { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35;
+  color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.fridge .contents { -webkit-line-clamp: 3; }
+/* The rest of the fridge: shelves, only there to recognise it by. */
+.shelves { flex: 1; min-height: 60px; margin: 2px 6px 6px;
+  background: repeating-linear-gradient(to bottom, transparent 0 34px, var(--line) 34px 36px); }
+.level { display: flex; flex: none; gap: 2px; width: 100%; height: 10px; border-radius: 5px; overflow: hidden;
+  background: color-mix(in srgb, var(--ice) 20%, var(--bg)); }
 .level i { min-width: 0; background: var(--ice); }
 .level .free { background: none; }
+.over .level i { background: var(--warning-color, #b26a00); }
 .small { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
-.gauge { margin: -4px 0 12px; }
-.gauge .level { margin: 0 0 4px; }
+.gauge { display: grid; gap: 6px; margin: -4px 0 12px; }
 
+.group { margin: 24px 0 4px; font-size: 1rem; font-weight: 500; }
+.search { position: relative; }
+.search ha-icon { position: absolute; left: 12px; top: 12px; color: var(--muted); pointer-events: none; }
+.search input { padding-left: 44px; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 li:last-child { border-bottom: 0; }
 .item { flex: 1; min-width: 0; min-height: 48px; padding: 4px 0; border: 0; background: none; text-align: left; }
+.item:hover .title { text-decoration: underline; text-underline-offset: 3px; }
 .item span { display: block; overflow-wrap: anywhere; }
+.item .title { font-weight: 500; }
 .urgent { color: var(--red); font-weight: 600; }
-.count { display: flex; align-items: center; }
-.count output { min-width: 2.2ch; padding: 0 5px; white-space: nowrap; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
-.round { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: none; }
-.round:hover { background: var(--soft); }
+.count { flex: none; display: flex; align-items: center; border-radius: 22px; background: var(--soft); }
+.count output { min-width: 58px; white-space: nowrap; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
+.round { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--soft); }
+.round:hover { background: var(--hover); }
 .empty { padding: 28px 8px; text-align: center; color: var(--muted); }
 
-.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.foot { position: sticky; bottom: 0; z-index: 1; margin: 16px -16px -16px; padding: 10px 16px 14px; background: var(--bg);
+  border-top: 1px solid var(--line); border-radius: 0 0 var(--ha-card-border-radius, 12px) var(--ha-card-border-radius, 12px); }
+.bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bar button { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 0; min-height: 68px; padding: 8px 4px;
+  border: 0; border-radius: 12px; background: var(--soft); font-weight: 500; line-height: 1.25; }
+.bar button:hover { background: var(--hover); }
+.bar .main { background: var(--fill); color: var(--text-primary-color, #fff); }
+.bar .main:hover { background: color-mix(in srgb, var(--fill) 90%, #000); }
+.bar small { font-size: .8rem; font-weight: 400; }
+.actions { position: sticky; bottom: -16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 -16px -16px; padding: 10px 16px 16px;
+  background: var(--bg); }
 .btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 8px 12px;
   border: 1px solid var(--line); border-radius: 12px; background: none; }
 .btn:hover { background: var(--soft); }
-.btn.main { background: var(--ice); border-color: var(--ice); color: var(--text-primary-color, #fff); }
+.btn.main:hover { background: color-mix(in srgb, var(--fill) 90%, #000); }
+.btn.main { background: var(--fill); border-color: var(--fill); color: var(--text-primary-color, #fff); }
 .btn.danger { color: var(--red); }
 .wide { grid-column: 1 / -1; }
 
 input { width: 100%; min-height: 48px; padding: 8px 12px; font-size: 16px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--bg); }
+  background: var(--bg); caret-color: var(--ice); }
+input::placeholder { color: var(--muted); opacity: 1; }
+::selection { background: color-mix(in srgb, var(--ice) 35%, transparent); }
 dialog { width: min(480px, calc(100vw - 16px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px; border: 0;
   border-radius: 18px; background: var(--bg); color: var(--primary-text-color, #1b2327); }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
@@ -226,9 +267,9 @@ form { display: grid; gap: 14px; }
 form header { margin: 0; }
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 legend, label > span { display: block; padding: 0; margin-bottom: 6px; font-size: .9rem; color: var(--muted); }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chips button { min-height: 40px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 20px; background: none; }
-.chips [aria-pressed=true] { background: var(--ice); border-color: var(--ice); color: var(--text-primary-color, #fff); }
+.chips { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.chips button { min-width: 0; min-height: 44px; padding: 4px 8px; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 10px; background: none; }
+.chips [aria-pressed=true] { background: var(--fill); border-color: var(--fill); color: var(--text-primary-color, #fff); }
 .row { display: flex; gap: 8px; align-items: center; }
 .row > input { flex: 1; min-width: 0; }
 .qty input { flex: 0 0 96px; text-align: center; }
@@ -237,8 +278,9 @@ legend, label > span { display: block; padding: 0; margin-bottom: 6px; font-size
 .note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--soft); font-size: .9rem; }
 .error { margin: 0; color: var(--red); }
 .error:empty { display: none; }
+summary { width: fit-content; line-height: 44px; cursor: pointer; color: var(--muted); font-size: .9rem; }
 .cap { display: grid; grid-template-columns: 1fr 96px; gap: 8px; }
-.toast { position: sticky; bottom: 8px; z-index: 1; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 6px 6px 6px 16px;
+.toast { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; padding: 6px 6px 6px 16px;
   min-height: 48px; border-radius: 12px; background: var(--primary-text-color, #1b2327); color: var(--bg); }
 .toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast button { min-height: 40px; padding: 4px 12px; border: 0; background: none; font-weight: 600; text-decoration: underline; }
@@ -257,6 +299,8 @@ class FreezerMapCard extends HTMLElement {
     this._query = "";
     this._body = h("div");
     this._toast = h("div", { class: "toast", role: "status", hidden: true });
+    // Outside the part that is redrawn, and always within reach of a thumb.
+    this._foot = h("div", { class: "foot", hidden: true }, this._toast, this._bar());
     this._dialog = h("dialog", {
       onclick: (ev) => ev.target === this._dialog && this._dialog.close(),
       onclose: () => {
@@ -270,7 +314,7 @@ class FreezerMapCard extends HTMLElement {
     });
     this.shadowRoot.append(
       h("style", {}, STYLES),
-      h("ha-card", { lang: "nl" }, this._body, this._toast),
+      h("ha-card", { lang: "nl" }, this._body, this._foot),
       this._dialog
     );
   }
@@ -309,13 +353,19 @@ class FreezerMapCard extends HTMLElement {
 
   async _subscribe() {
     if (this._subscription || !this._hass || !this.isConnected) return;
+    if (!this._onReady) {
+      this._connection = this._hass.connection;
+      this._onReady = () => this._resubscribe();
+      this._connection.addEventListener("ready", this._onReady);
+    }
     const subscription = this._hass.connection.subscribeMessage(
       (data) => {
         this._data = data;
         this._error = null;
         this._render();
       },
-      { type: "freezer_map/subscribe" }
+      { type: "freezer_map/subscribe" },
+      { resubscribe: false } // _onReady does that, with retries
     );
     this._subscription = subscription;
     try {
@@ -325,10 +375,21 @@ class FreezerMapCard extends HTMLElement {
       if (this._subscription !== subscription) return;
       this._error = "De diepvriesinventaris is niet geladen. Controleer Freezer Map bij Apparaten en diensten.";
       this._render();
+      // Right after a restart the integration may not be loaded yet.
+      this._retryTimer = setTimeout(() => this._resubscribe(), 5000);
     }
   }
 
+  _resubscribe() {
+    clearTimeout(this._retryTimer);
+    this._subscription = null;
+    this._subscribe();
+  }
+
   _unsubscribe() {
+    clearTimeout(this._retryTimer);
+    if (this._onReady) this._connection.removeEventListener("ready", this._onReady);
+    this._onReady = null;
     const subscription = this._subscription;
     this._subscription = null;
     subscription?.then((unsubscribe) => unsubscribe()).catch(() => {});
@@ -364,6 +425,7 @@ class FreezerMapCard extends HTMLElement {
     const key = focused?.dataset?.key;
     const caret = focused?.selectionStart;
     this._body.replaceChildren(...this._content());
+    this._foot.hidden = Boolean(this._error) || !this._data;
     if (!key) return;
     const target = this._body.querySelector(`[data-key="${CSS.escape(key)}"]`);
     target?.focus({ preventScroll: true });
@@ -374,7 +436,7 @@ class FreezerMapCard extends HTMLElement {
     if (this._error) return [h("p", { class: "empty", role: "alert" }, this._error)];
     if (!this._data) return [h("p", { class: "empty" }, "Laden…")];
     const comp = this._data.compartments.find((c) => c.id === this._view);
-    if (comp) return [...this._compartment(comp), this._actions()];
+    if (comp) return this._compartment(comp);
     return [
       h(
         "header",
@@ -387,10 +449,9 @@ class FreezerMapCard extends HTMLElement {
         "div",
         { class: "tabs" },
         this._tab("map", "Vakken"),
-        this._tab("list", "Inventaris")
+        this._tab("list", `Inventaris (${this._data.items.length})`)
       ),
       this._view === "list" ? this._inventory() : this._map(),
-      this._actions(),
     ];
   }
 
@@ -408,23 +469,29 @@ class FreezerMapCard extends HTMLElement {
   }
 
   _map() {
-    const drawers = (kind) =>
-      this._data.compartments
-        .filter((comp) => comp.kind === kind)
-        .map((comp) =>
-          h(
-            "button",
-            { class: "drawer", "data-key": `comp-${comp.id}`, onclick: () => this._go(comp.id) },
-            h("strong", {}, comp.name),
-            this._level(comp),
-            this._usage(comp)
-          )
-        );
+    const unit = (kind, name, iconName) =>
+      h(
+        "section",
+        { class: `unit ${kind}` },
+        h("h3", {}, icon(iconName), name),
+        h(
+          "div",
+          { class: "cabinet" },
+          this._data.compartments.filter((comp) => comp.kind === kind).map((comp) => this._drawer(comp)),
+          kind === "fridge" && h("div", { class: "shelves" })
+        )
+      );
+    return h("div", { class: "map" }, unit("fridge", "Koelkast", "fridge-outline"), unit("freezer", "Diepvries", "snowflake"));
+  }
+
+  _drawer(comp) {
+    const titles = [...new Set(this._itemsIn(comp.id).map((item) => item.title))];
     return h(
-      "div",
-      { class: "map" },
-      h("div", { class: "unit" }, drawers("freezer")),
-      h("div", { class: "unit" }, drawers("fridge"), h("div", { class: "rest" }, "Koelkast"))
+      "button",
+      { class: `drawer${comp.percent > 100 ? " over" : ""}`, "data-key": `comp-${comp.id}`, onclick: () => this._go(comp.id) },
+      h("span", { class: "name" }, h("strong", {}, comp.name), this._usage(comp)),
+      this._level(comp),
+      h("span", { class: "contents" }, titles.join(", ") || "Leeg")
     );
   }
 
@@ -442,7 +509,7 @@ class FreezerMapCard extends HTMLElement {
   }
 
   _usage(comp) {
-    return h("span", { class: "small" }, `${comp.percent}% ${comp.percent > 100 ? "overvol" : "bezet"}`);
+    return h("span", { class: "small" }, comp.percent > 100 ? `${comp.percent}%, overvol` : `${comp.percent}% vol`);
   }
 
   _itemsIn(id) {
@@ -458,10 +525,10 @@ class FreezerMapCard extends HTMLElement {
         h("button", { class: "icon", "aria-label": "Terug", onclick: () => this._go("map") }, icon("arrow-left")),
         h("h2", {}, comp.name)
       ),
-      h("div", { class: "gauge" }, this._level(comp), this._usage(comp)),
+      h("div", { class: `gauge${comp.percent > 100 ? " over" : ""}` }, this._level(comp), this._usage(comp)),
       items.length
         ? h("ul", {}, items.map((item) => this._row(item)))
-        : h("p", { class: "empty" }, "Dit vak is leeg."),
+        : h("p", { class: "empty" }, "Dit vak is leeg. Voeg iets toe met de knoppen hieronder."),
     ];
   }
 
@@ -472,49 +539,64 @@ class FreezerMapCard extends HTMLElement {
       const items = this._data.items
         .filter((item) => item.title.toLocaleLowerCase("nl").includes(query))
         .sort(byExpiry);
+      if (!items.length) {
+        const text = query ? "Niets gevonden." : "Er zit nog niets in. Voeg iets toe met de knoppen hieronder.";
+        results.replaceChildren(h("p", { class: "empty" }, text));
+        return;
+      }
+      const groups = [
+        ["Eerst opeten", items.filter((item) => isUrgent(item.expiry))],
+        ["Later", items.filter((item) => item.expiry && !isUrgent(item.expiry))],
+        ["Zonder datum", items.filter((item) => !item.expiry)],
+      ];
       results.replaceChildren(
-        items.length
-          ? h("ul", {}, items.map((item) => this._row(item, true)))
-          : h("p", { class: "empty" }, query ? "Niets gevonden." : "Er zit nog niets in de diepvries.")
+        ...groups
+          .filter(([, group]) => group.length)
+          .flatMap(([name, group]) => [
+            h("h3", { class: "group" }, name),
+            h("ul", {}, group.map((item) => this._row(item, true))),
+          ])
       );
     };
     fill();
     return h(
       "div",
       {},
-      h("input", {
+      h("div", { class: "search" }, icon("magnify"), h("input", {
         type: "search",
         "data-key": "search",
-        placeholder: "Zoeken",
+        placeholder: "Zoek een product",
         "aria-label": "Zoeken in de inventaris",
         value: this._query,
         oninput: (ev) => {
           this._query = ev.target.value;
           fill();
         },
-      }),
+      })),
       results
     );
   }
 
   _row(item, showCompartment = false) {
-    const comp = this._data.compartments.find((c) => c.id === item.compartment);
+    const comp = showCompartment && this._data.compartments.find((c) => c.id === item.compartment);
+    const details = [comp?.name, !UNIT[item.unit].measured && SIZE[item.size].label].filter(Boolean).join(" · ");
     return h(
       "li",
       {},
       h(
         "button",
         { class: "item", "data-key": `edit-${item.id}`, onclick: () => this._openItem({ item }) },
-        h("span", {}, item.title),
+        h("span", { class: "title" }, item.title),
         h(
           "span",
           { class: "small" },
-          item.expiry
-            ? h("time", { class: isUrgent(item.expiry) ? "urgent" : "" }, formatDate(item.expiry))
-            : "Geen datum",
-          !UNIT[item.unit].measured && ` · ${SIZE[item.size].label}`,
-          showCompartment && ` · ${comp?.name}`
-        )
+          !item.expiry
+            ? "Geen datum"
+            : isUrgent(item.expiry)
+              ? h("time", { class: "urgent" }, `${formatDate(item.expiry)} (${describeDays(daysLeft(item.expiry))})`)
+              : h("time", {}, formatDate(item.expiry))
+        ),
+        details && h("span", { class: "small" }, details)
       ),
       h(
         "div",
@@ -540,13 +622,21 @@ class FreezerMapCard extends HTMLElement {
     );
   }
 
-  _actions() {
+  _bar() {
+    const button = (key, iconName, label, hint, onclick) =>
+      h(
+        "button",
+        { class: key === "scan-in" ? "main" : "", "data-key": key, onclick },
+        icon(iconName),
+        h("span", {}, label),
+        h("small", {}, hint)
+      );
     return h(
       "div",
-      { class: "actions" },
-      h("button", { class: "btn main", "data-key": "scan-in", onclick: () => this._scanIn() }, icon("barcode-scan"), "Insteken"),
-      h("button", { class: "btn", "data-key": "scan-out", onclick: () => this._scanOut() }, icon("barcode-scan"), "Uithalen"),
-      h("button", { class: "btn wide", "data-key": "manual", onclick: () => this._openItem({}) }, icon("pencil-plus"), "Zonder barcode toevoegen")
+      { class: "bar" },
+      button("scan-in", "tray-arrow-down", "Insteken", "met scan", () => this._scanIn()),
+      button("scan-out", "tray-arrow-up", "Uithalen", "met scan", () => this._scanOut()),
+      button("manual", "pencil-plus", "Insteken", "zonder scan", () => this._openItem({}))
     );
   }
 
@@ -778,8 +868,15 @@ class FreezerMapCard extends HTMLElement {
     });
     const expiry = h("input", { type: "date", value: item?.expiry ?? "" });
     const barcode = h("input", {
-      inputmode: "numeric", autocomplete: "off", maxlength: 20, value: item?.barcode ?? product?.barcode ?? "",
+      inputmode: "numeric", autocomplete: "off", maxlength: 20, "aria-label": "Barcode", value: item?.barcode ?? product?.barcode ?? "",
     });
+
+    const barcodeField = h(
+      "details",
+      { open: Boolean(barcode.value) },
+      h("summary", {}, "Barcode (optioneel)"),
+      barcode
+    );
 
     const notes = {
       unknown: "Dit product is nog niet bekend. Vul het één keer in, dan wordt het onthouden.",
@@ -793,6 +890,7 @@ class FreezerMapCard extends HTMLElement {
       if (count === null) return quantityError(unit);
       if (expiry.validity.badInput) return "Vul een volledige datum in.";
       const code = barcode.value.trim() ? parseBarcode(barcode.value) : null;
+      if (barcode.value.trim() && !code) barcodeField.open = true;
       if (barcode.value.trim() && !code) return "Dit is geen geldige barcode. Controleer de cijfers.";
       const fields = { title: title.value, compartment, size, unit, expiry: expiry.value || null, barcode: code };
       if (item) {
@@ -841,10 +939,10 @@ class FreezerMapCard extends HTMLElement {
       ),
       sizeField,
       h("label", {}, h("span", {}, "Houdbaar tot (optioneel)"), expiry),
-      h("label", {}, h("span", {}, "Barcode (optioneel)"), barcode),
+      barcodeField,
       h(
         "div",
-        { class: "actions", style: "margin: 0" },
+        { class: "actions" },
         item &&
           h(
             "button",
